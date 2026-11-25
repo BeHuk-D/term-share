@@ -185,16 +185,36 @@
     }, { passive: true });
     tab.pane.addEventListener('touchmove', (event) => {
       if (startY === null || event.touches.length !== 1) return;
-      const y = event.touches[0].clientY;
-      const delta = startY - y;
-      if (Math.abs(delta) >= 16) {
+      const touch = event.touches[0];
+      const delta = startY - touch.clientY;
+      const mouse = mouseReporting(tab.term);
+      if (Math.abs(delta) < (mouse ? 24 : 16)) return;
+      startY = touch.clientY;
+      if (mouse) {
+        dispatchWheel(tab.term, touch, delta > 0 ? 100 : -100);
+      } else {
         tab.term.scrollLines(delta > 0 ? 3 : -3);
-        startY = y;
       }
     }, { passive: true });
     tab.pane.addEventListener('touchend', () => {
       startY = null;
     }, { passive: true });
+  }
+
+  function mouseReporting(term) {
+    const mode = term.modes && term.modes.mouseTrackingMode;
+    return Boolean(mode) && mode !== 'none' && mode !== 'x10';
+  }
+
+  function dispatchWheel(term, touch, deltaY) {
+    if (!term.element) return;
+    term.element.dispatchEvent(new WheelEvent('wheel', {
+      deltaY,
+      deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      cancelable: true,
+    }));
   }
 
   function activateTab(id) {
