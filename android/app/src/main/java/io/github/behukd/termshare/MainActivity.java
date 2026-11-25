@@ -39,6 +39,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends Activity {
@@ -371,7 +372,7 @@ public class MainActivity extends Activity {
         if (isSameServer(uri)) return true;
         String host = uri.getHost();
         if (host == null) return false;
-        String lower = host.toLowerCase();
+        String lower = host.toLowerCase(Locale.ROOT);
         return lower.equals("cloudflareaccess.com") || lower.endsWith(".cloudflareaccess.com");
     }
 
@@ -382,7 +383,7 @@ public class MainActivity extends Activity {
         Uri uri = Uri.parse(value);
         String scheme = uri.getScheme();
         if (scheme == null) return null;
-        scheme = scheme.toLowerCase();
+        scheme = scheme.toLowerCase(Locale.ROOT);
         if (!scheme.equals("http") && !scheme.equals("https")) return null;
         String host = uri.getHost();
         if (host == null || host.isEmpty()) return null;
@@ -398,7 +399,7 @@ public class MainActivity extends Activity {
             if (uri == null) return true;
             String scheme = uri.getScheme();
             if (scheme == null) return true;
-            scheme = scheme.toLowerCase();
+            scheme = scheme.toLowerCase(Locale.ROOT);
             if (scheme.equals("http") || scheme.equals("https")) {
                 if (isWebViewHost(uri)) return false;
                 try {
