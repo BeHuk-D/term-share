@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#11111b">
   <title>term-share</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/jetbrains-mono-nerd-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/term-share-symbols.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/vendor/xterm.css">
@@ -15,9 +17,18 @@
   <header id="topbar">
     <div id="tabs" role="tablist" aria-label="terminal tabs"></div>
     <button type="button" id="tab-add" aria-label="new tab">+</button>
+    <span id="readonly-badge" hidden>read-only</span>
     <div id="status" class="off" aria-label="connection status"></div>
   </header>
-  <main id="panes"></main>
+  <div id="searchbar" hidden>
+    <input id="search-input" type="search" placeholder="find in terminal" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button type="button" id="search-prev" aria-label="previous match">&uarr;</button>
+    <button type="button" id="search-next" aria-label="next match">&darr;</button>
+    <button type="button" id="search-close" aria-label="close search">&times;</button>
+  </div>
+  <main id="panes">
+    <button type="button" id="scroll-bottom" hidden aria-label="scroll to bottom">&darr;</button>
+  </main>
   <div id="toolbar" role="toolbar" aria-label="terminal controls">
     <button type="button" data-key="esc">Esc</button>
     <button type="button" data-key="tab">Tab</button>
@@ -32,10 +43,26 @@
     <button type="button" data-net="fast" aria-pressed="false">Fast</button>
     <button type="button" class="group-start" id="font-down" aria-label="decrease font size">A&minus;</button>
     <button type="button" id="font-up" aria-label="increase font size">A+</button>
+    <button type="button" class="group-start" id="find-button" aria-label="find in terminal">Find</button>
+    <button type="button" id="file-button" aria-label="upload file">File</button>
+    <button type="button" id="notify-toggle" aria-label="notifications" aria-pressed="false">Notify</button>
+    <button type="button" id="share-button" aria-label="share this session">Share</button>
+    <button type="button" id="link-button" aria-label="sign in on another device">Link</button>
     <button type="button" id="logout">Logout</button>
   </div>
+  <input type="file" id="file-input" multiple hidden>
+  <div id="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <button type="button" id="modal-close" aria-label="close">&times;</button>
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
   <script src="/static/vendor/xterm.js"></script>
   <script src="/static/vendor/addon-fit.js"></script>
+  <script src="/static/vendor/addon-search.js"></script>
+  <script src="/static/vendor/qrcode.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

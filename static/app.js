@@ -4,6 +4,16 @@
   const tabAddEl = document.getElementById('tab-add');
   const toolbar = document.getElementById('toolbar');
   const statusEl = document.getElementById('status');
+  const searchbarEl = document.getElementById('searchbar');
+  const searchInput = document.getElementById('search-input');
+  const scrollBottomEl = document.getElementById('scroll-bottom');
+  const fileInput = document.getElementById('file-input');
+  const modalEl = document.getElementById('modal');
+  const modalTitle = document.getElementById('modal-title');
+  const modalBody = document.getElementById('modal-body');
+  const toastEl = document.getElementById('toast');
+  const readonlyBadge = document.getElementById('readonly-badge');
+  const notifyButton = document.getElementById('notify-toggle');
 
   const NET_INTERVALS = { slow: 100, normal: 16, fast: 8 };
   const KEY_SEQUENCES = {
@@ -58,6 +68,11 @@
   let pendingCtrl = false;
   let pendingAlt = false;
   let fitTimer = null;
+  let readOnly = false;
+  let swRegistration = null;
+  let toastTimer = null;
+  let lastTabTap = { id: null, time: 0 };
+  let notifyCursor = readNotifyCursor();
 
   function readNetMode() {
     try {
@@ -75,6 +90,22 @@
     return 14;
   }
 
+  function readNotifyCursor() {
+    try {
+      const stored = Number(localStorage.getItem('term-share.notifyId'));
+      if (Number.isFinite(stored) && stored >= 0) return stored;
+    } catch {}
+    return 0;
+  }
+
+  function setNotifyCursor(id) {
+    if (!Number.isFinite(id) || id < 0 || id === notifyCursor) return;
+    notifyCursor = id;
+    try {
+      localStorage.setItem('term-share.notifyId', String(id));
+    } catch {}
+  }
+
   function activeTab() {
     return tabs.find((tab) => tab.id === activeId) || null;
   }
@@ -85,7 +116,11 @@
 
   function saveTabs() {
     try {
-      localStorage.setItem('term-share.tabs', JSON.stringify(tabs.map((tab) => ({ id: tab.id, title: tab.title }))));
+      localStorage.setItem('term-share.tabs', JSON.stringify(tabs.map((tab) => ({
+        id: tab.id,
+        title: tab.title,
+        customTitle: tab.customTitle,
+      }))));
       if (activeId) localStorage.setItem('term-share.active', activeId);
     } catch {}
   }
@@ -104,6 +139,15 @@
     statusEl.title = state === 'ok' ? 'connected' : state === 'warn' ? 'reconnecting' : 'disconnected';
   }
 
+  function showToast(title, body) {
+    toastEl.textContent = body ? `${title}: ${body}` : title;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.hidden = true;
+    }, 4000);
+  }
+
   function hardenTextarea(term) {
     const textarea = term.textarea;
     if (!textarea) return;
@@ -113,7 +157,7 @@
     textarea.setAttribute('spellcheck', 'false');
   }
 
-  function createTab(id, title) {
+  function createTab(id, title, customTitle) {
     const el = document.createElement('div');
     el.className = 'tab';
     el.dataset.id = id;
@@ -142,37 +186,47 @@
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
+    const findAddon = new SearchAddon.SearchAddon();
+    term.loadAddon(findAddon);
     term.open(pane);
     hardenTextarea(term);
 
     const tab = {
       id,
       title: title || 'shell',
+      customTitle: Boolean(customTitle),
       el,
       titleEl,
       pane,
       term,
       fit,
+      findAddon,
       socket: null,
       queue: [],
       want: false,
       failStreak: 0,
       delay: 500,
       timer: null,
+      renaming: false,
     };
     el.dataset.state = 'closed';
     tabs.push(tab);
     bindPane(tab);
 
     term.onData((data) => {
+      if (readOnly) return;
       if (activeId === tab.id) sendInput(tab, applyModifiers(data));
     });
     term.onTitleChange((value) => {
+      if (tab.customTitle) return;
       const clean = value.trim().slice(0, 40);
       if (!clean || clean === tab.title) return;
       tab.title = clean;
       titleEl.textContent = clean;
       saveTabs();
+    });
+    term.onScroll(() => {
+      if (activeId === tab.id) updateScrollButton();
     });
 
     return tab;
@@ -180,10 +234,26 @@
 
   function bindPane(tab) {
     let startY = null;
+    let pinchStart = null;
+    let pinchFont = fontSize;
+
     tab.pane.addEventListener('touchstart', (event) => {
+      if (event.touches.length === 2) {
+        pinchStart = touchDistance(event.touches);
+        pinchFont = fontSize;
+        startY = null;
+        return;
+      }
+      pinchStart = null;
       if (event.touches.length === 1) startY = event.touches[0].clientY;
     }, { passive: true });
+
     tab.pane.addEventListener('touchmove', (event) => {
+      if (event.touches.length === 2 && pinchStart) {
+        const ratio = touchDistance(event.touches) / pinchStart;
+        if (ratio > 0.05) setFontSize(Math.round(pinchFont * ratio));
+        return;
+      }
       if (startY === null || event.touches.length !== 1) return;
       const touch = event.touches[0];
       const delta = startY - touch.clientY;
@@ -194,11 +264,22 @@
         dispatchWheel(tab.term, touch, delta > 0 ? 100 : -100);
       } else {
         tab.term.scrollLines(delta > 0 ? 3 : -3);
+        updateScrollButton();
       }
     }, { passive: true });
-    tab.pane.addEventListener('touchend', () => {
+
+    const reset = () => {
       startY = null;
-    }, { passive: true });
+      pinchStart = null;
+    };
+    tab.pane.addEventListener('touchend', reset, { passive: true });
+    tab.pane.addEventListener('touchcancel', reset, { passive: true });
+  }
+
+  function touchDistance(touches) {
+    const dx = touches[0].clientX - touches[1].clientX;
+    const dy = touches[0].clientY - touches[1].clientY;
+    return Math.hypot(dx, dy);
   }
 
   function mouseReporting(term) {
@@ -224,6 +305,7 @@
     if (prev && prev.id !== tab.id) {
       prev.pane.classList.remove('active');
       prev.el.classList.remove('active');
+      prev.findAddon.clearDecorations();
       disconnect(prev);
     }
     activeId = tab.id;
@@ -231,6 +313,7 @@
     tab.el.classList.add('active');
     tab.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     saveTabs();
+    updateScrollButton();
     requestAnimationFrame(() => {
       if (activeId !== tab.id) return;
       fitActive();
@@ -261,15 +344,19 @@
       tab.term.reset();
       if (activeId === tab.id) setStatus('ok');
       send(tab, { type: 'net', interval: NET_INTERVALS[netMode] });
-      sendResize(tab);
+      if (!readOnly) sendResize(tab);
       const queued = tab.queue;
       tab.queue = [];
       for (const payload of queued) send(tab, { type: 'input', data: payload });
+      syncNotifications(true);
     };
 
     ws.onmessage = (event) => {
       if (tab.socket !== ws) return;
-      if (typeof event.data === 'string') return;
+      if (typeof event.data === 'string') {
+        handleServerMessage(event.data);
+        return;
+      }
       const bytes = new Uint8Array(event.data);
       if (bytes.length === 0 || bytes[0] !== 1) return;
       tab.term.write(bytes.subarray(1));
@@ -319,7 +406,7 @@
   }
 
   function sendInput(tab, data) {
-    if (!data) return;
+    if (!data || readOnly) return;
     const payload = bytesToBase64(encoder.encode(data));
     if (tab.socket && tab.socket.readyState === WebSocket.OPEN) {
       send(tab, { type: 'input', data: payload });
@@ -328,6 +415,47 @@
     if (tab.socket && tab.socket.readyState === WebSocket.CONNECTING && tab.queue.length < 64) {
       tab.queue.push(payload);
     }
+  }
+
+  function handleServerMessage(raw) {
+    let message;
+    try {
+      message = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!message || message.type !== 'notify') return;
+    if (Number.isFinite(message.id)) setNotifyCursor(message.id);
+    deliverNotify(message.title, message.body, true);
+  }
+
+  function deliverNotify(title, body, native) {
+    const name = title || 'term-share';
+    if (native && window.TermShareAndroid && typeof window.TermShareAndroid.notify === 'function') {
+      try {
+        window.TermShareAndroid.notify(name, body || '');
+      } catch {}
+    }
+    if (document.visibilityState === 'visible') showToast(name, body || '');
+  }
+
+  async function syncNotifications(show) {
+    if (readOnly) return;
+    let first = true;
+    try {
+      first = localStorage.getItem('term-share.notifyId') === null;
+    } catch {}
+    try {
+      const res = await api(`/api/notifications?since=${encodeURIComponent(String(notifyCursor))}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.notifications) && data.notifications.length && show && !first) {
+        for (const item of data.notifications.slice(-3)) {
+          deliverNotify(item.title, item.body, false);
+        }
+      }
+      if (Number.isFinite(data.last)) setNotifyCursor(data.last);
+    } catch {}
   }
 
   function applyModifiers(data) {
@@ -390,7 +518,9 @@
     } catch {
       return;
     }
-    sendResize(tab);
+    if (!readOnly) sendResize(tab);
+    updateScrollButton();
+    if (!searchbarEl.hidden && searchInput.value && !tab.term.hasSelection()) runSearch(false);
   }
 
   function scheduleFit() {
@@ -398,13 +528,89 @@
     fitTimer = setTimeout(fitActive, 120);
   }
 
-  function changeFont(delta) {
-    fontSize = Math.max(9, Math.min(24, fontSize + delta));
+  function setFontSize(value) {
+    const next = Math.max(9, Math.min(24, Math.round(value)));
+    if (next === fontSize) return;
+    fontSize = next;
     try {
       localStorage.setItem('term-share.fontSize', String(fontSize));
     } catch {}
     for (const tab of tabs) tab.term.options.fontSize = fontSize;
     fitActive();
+  }
+
+  function changeFont(delta) {
+    setFontSize(fontSize + delta);
+  }
+
+  function updateScrollButton() {
+    const tab = activeTab();
+    if (!tab) {
+      scrollBottomEl.hidden = true;
+      return;
+    }
+    const buffer = tab.term.buffer.active;
+    scrollBottomEl.hidden = buffer.viewportY >= buffer.baseY;
+  }
+
+  function openSearch() {
+    searchbarEl.hidden = false;
+    const tab = activeTab();
+    if (tab && tab.term.getSelection()) searchInput.value = tab.term.getSelection();
+    searchInput.focus();
+    searchInput.select();
+  }
+
+  function closeSearch() {
+    searchbarEl.hidden = true;
+    const tab = activeTab();
+    if (tab) {
+      tab.findAddon.clearDecorations();
+      tab.term.focus();
+    }
+  }
+
+  function runSearch(back) {
+    const tab = activeTab();
+    if (!tab) return;
+    const query = searchInput.value;
+    if (!query) {
+      tab.findAddon.clearDecorations();
+      return;
+    }
+    if (back) {
+      tab.findAddon.findPrevious(query, { caseSensitive: false });
+    } else {
+      tab.findAddon.findNext(query, { caseSensitive: false, incremental: true });
+    }
+  }
+
+  async function loadFonts() {
+    if (!document.fonts) return;
+    const pending = [];
+    try {
+      pending.push(document.fonts.load('14px "term-share mono"'));
+    } catch {}
+    try {
+      pending.push(document.fonts.load('14px "term-share symbols"'));
+    } catch {}
+    try {
+      await Promise.all(pending);
+    } catch {}
+  }
+
+  async function loadIdentity() {
+    try {
+      const res = await api('/api/session');
+      if (!res.ok) return true;
+      const data = await res.json();
+      readOnly = Boolean(data.readOnly);
+      document.body.classList.toggle('readonly', readOnly);
+      readonlyBadge.hidden = !readOnly;
+      return true;
+    } catch (err) {
+      return String(err && err.message) !== 'unauthorized';
+    }
   }
 
   async function createSession() {
@@ -415,9 +621,10 @@
   }
 
   async function addTab() {
+    if (readOnly) return;
     try {
       const id = await createSession();
-      const tab = createTab(id, 'shell');
+      const tab = createTab(id, 'shell', false);
       activateTab(tab.id);
       saveTabs();
     } catch {}
@@ -437,13 +644,290 @@
     if (deleteRemote) api(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
     if (wasActive) {
       if (tabs.length) activateTab(tabs[Math.min(index, tabs.length - 1)].id);
+      else if (readOnly) showToast('Session is no longer available');
       else addTab();
     }
     saveTabs();
+    updateScrollButton();
   }
 
   function closeTab(id) {
+    if (readOnly) return;
     removeTab(id, true);
+  }
+
+  function beginRename(tab) {
+    if (!tab || readOnly || tab.renaming) return;
+    tab.renaming = true;
+    const input = document.createElement('input');
+    input.className = 'tab-rename';
+    input.value = tab.title;
+    input.maxLength = 40;
+    input.autocomplete = 'off';
+    tab.titleEl.hidden = true;
+    tab.el.insertBefore(input, tab.titleEl);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = (save) => {
+      if (finished) return;
+      finished = true;
+      tab.renaming = false;
+      const value = input.value.trim().slice(0, 40);
+      input.remove();
+      tab.titleEl.hidden = false;
+      if (save && value) {
+        tab.title = value;
+        tab.customTitle = true;
+        tab.titleEl.textContent = value;
+        saveTabs();
+      }
+      requestAnimationFrame(() => {
+        const current = activeTab();
+        if (current && current.id === tab.id) current.term.focus();
+      });
+    };
+
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
+
+  function shellQuote(value) {
+    return `'${String(value).replace(/'/g, `'\\''`)}'`;
+  }
+
+  async function uploadFiles(files) {
+    if (readOnly || !files || !files.length) return;
+    const form = new FormData();
+    for (const file of files) form.append('file', file, file.name || 'file');
+    try {
+      const res = await api('/api/upload', { method: 'POST', body: form });
+      if (!res.ok) {
+        showToast('Upload failed');
+        return;
+      }
+      const data = await res.json();
+      if (!Array.isArray(data.files) || !data.files.length) return;
+      const tab = activeTab();
+      if (!tab) return;
+      sendInput(tab, data.files.map(shellQuote).join(' ') + ' ');
+      tab.term.focus();
+    } catch (err) {
+      if (String(err && err.message) !== 'unauthorized') showToast('Upload failed');
+    }
+  }
+
+  function urlBase64ToUint8Array(base64) {
+    const padding = '='.repeat((4 - (base64.length % 4)) % 4);
+    const normalized = (base64 + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(normalized);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+  }
+
+  function setNotifyState(enabled) {
+    notifyButton.classList.toggle('active', enabled);
+    notifyButton.setAttribute('aria-pressed', String(enabled));
+  }
+
+  async function setupPush() {
+    if (readOnly) return;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      notifyButton.hidden = true;
+      return;
+    }
+    try {
+      swRegistration = await navigator.serviceWorker.register('/sw.js');
+      const sub = await swRegistration.pushManager.getSubscription();
+      setNotifyState(Boolean(sub));
+    } catch {
+      notifyButton.hidden = true;
+    }
+  }
+
+  async function togglePush() {
+    if (!swRegistration) return;
+    try {
+      const existing = await swRegistration.pushManager.getSubscription();
+      if (existing) {
+        await api('/api/push/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: existing.endpoint }),
+        });
+        await existing.unsubscribe();
+        setNotifyState(false);
+        showToast('Notifications off');
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        showToast('Notifications are blocked');
+        return;
+      }
+      const keyRes = await api('/api/push/key');
+      if (!keyRes.ok) {
+        showToast('Push is unavailable');
+        return;
+      }
+      const { key } = await keyRes.json();
+      const sub = await swRegistration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(key),
+      });
+      const res = await api('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      if (!res.ok) {
+        await sub.unsubscribe().catch(() => {});
+        showToast('Push is unavailable');
+        return;
+      }
+      setNotifyState(true);
+      showToast('Notifications on');
+    } catch {
+      showToast('Cannot change notification settings');
+    }
+  }
+
+  function showModal(title, build) {
+    modalTitle.textContent = title;
+    modalBody.replaceChildren();
+    build(modalBody);
+    modalEl.hidden = false;
+  }
+
+  function hideModal() {
+    modalEl.hidden = true;
+    modalBody.replaceChildren();
+  }
+
+  function qrBlock(url) {
+    const holder = document.createElement('div');
+    holder.className = 'qr';
+    try {
+      const qr = qrcode(0, 'M');
+      qr.addData(url);
+      qr.make();
+      holder.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
+    } catch {}
+    return holder;
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Copied');
+      return;
+    } catch {}
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    try {
+      document.execCommand('copy');
+      showToast('Copied');
+    } catch {
+      showToast('Copy failed');
+    }
+    area.remove();
+  }
+
+  function linkModalContent(hint, url, onRevoke) {
+    const body = document.createElement('div');
+    const text = document.createElement('p');
+    text.className = 'modal-hint';
+    text.textContent = hint;
+    body.append(text, qrBlock(url));
+
+    const row = document.createElement('div');
+    row.className = 'share-url';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.readOnly = true;
+    input.value = url;
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'action primary';
+    copy.textContent = 'Copy';
+    copy.addEventListener('click', () => copyText(url));
+    row.append(input, copy);
+    body.append(row);
+
+    if (onRevoke) {
+      const actions = document.createElement('div');
+      actions.className = 'modal-actions';
+      const revoke = document.createElement('button');
+      revoke.type = 'button';
+      revoke.className = 'action danger';
+      revoke.textContent = 'Revoke link';
+      revoke.addEventListener('click', onRevoke);
+      actions.append(revoke);
+      body.append(actions);
+    }
+    return body;
+  }
+
+  async function openShareModal() {
+    const tab = activeTab();
+    if (!tab || readOnly) return;
+    try {
+      const res = await api(`/api/sessions/${encodeURIComponent(tab.id)}/share`, { method: 'POST' });
+      if (!res.ok) {
+        showToast('Cannot create share link');
+        return;
+      }
+      const data = await res.json();
+      const url = `${location.origin}/login?share=${encodeURIComponent(data.token)}`;
+      showModal('Share this session', (body) => {
+        body.append(linkModalContent(
+          'Read-only link: anyone with it can watch this terminal but cannot type. Revoke it to disable access.',
+          url,
+          async () => {
+            try {
+              await api(`/api/sessions/${encodeURIComponent(tab.id)}/share`, { method: 'DELETE' });
+              hideModal();
+              showToast('Share link revoked');
+            } catch {}
+          },
+        ));
+      });
+    } catch {}
+  }
+
+  async function openLinkModal() {
+    if (readOnly) return;
+    try {
+      const res = await api('/api/link', { method: 'POST' });
+      if (!res.ok) {
+        showToast('Cannot create sign-in link');
+        return;
+      }
+      const data = await res.json();
+      const url = `${location.origin}/login?code=${encodeURIComponent(data.code)}`;
+      showModal('Sign in on another device', (body) => {
+        body.append(linkModalContent(
+          'Open this link or scan the code on the device you want to sign in. Valid for 5 minutes, single use.',
+          url,
+          null,
+        ));
+      });
+    } catch {}
   }
 
   async function logout() {
@@ -460,21 +944,8 @@
     return btoa(binary);
   }
 
-  async function loadFonts() {
-    if (!document.fonts) return;
-    const pending = [];
-    try {
-      pending.push(document.fonts.load('14px "term-share mono"'));
-    } catch {}
-    try {
-      pending.push(document.fonts.load('14px "term-share symbols"'));
-    } catch {}
-    try {
-      await Promise.all(pending);
-    } catch {}
-  }
-
   async function init() {
+    if (!(await loadIdentity())) return;
     updateNetButtons();
     await loadFonts();
 
@@ -503,21 +974,32 @@
       ordered.push({
         id: item.id,
         title: typeof item.title === 'string' && item.title ? item.title : 'shell',
+        customTitle: Boolean(item.customTitle),
       });
     }
     for (const id of serverIds) {
-      if (!ordered.some((entry) => entry.id === id)) ordered.push({ id, title: 'shell' });
+      if (!ordered.some((entry) => entry.id === id)) ordered.push({ id, title: 'shell', customTitle: false });
     }
     if (ordered.length === 0) {
-      try {
-        ordered.push({ id: await createSession(), title: 'shell' });
-      } catch {
+      if (readOnly) {
         setStatus('off');
-        return;
+        showToast('Session is not available');
+      } else {
+        try {
+          ordered.push({ id: await createSession(), title: 'shell', customTitle: false });
+        } catch {
+          setStatus('off');
+          return;
+        }
       }
     }
 
-    for (const item of ordered) createTab(item.id, item.title);
+    for (const item of ordered) createTab(item.id, item.title, item.customTitle);
+
+    if (!tabs.length) {
+      setupPush();
+      return;
+    }
 
     let active = null;
     try {
@@ -526,6 +1008,9 @@
     if (!active || !tabs.some((tab) => tab.id === active)) active = tabs[0].id;
     activateTab(active);
     saveTabs();
+
+    setupPush();
+    syncNotifications(false);
   }
 
   tabsEl.addEventListener('click', (event) => {
@@ -535,7 +1020,14 @@
       closeTab(tabEl.dataset.id);
       return;
     }
-    activateTab(tabEl.dataset.id);
+    const id = tabEl.dataset.id;
+    const now = Date.now();
+    const doubleTap = Boolean(event.target.closest('.tab-title'))
+      && lastTabTap.id === id
+      && now - lastTabTap.time < 400;
+    lastTabTap = { id, time: now };
+    activateTab(id);
+    if (doubleTap) requestAnimationFrame(() => beginRename(tabById(id)));
   });
 
   tabAddEl.addEventListener('click', () => {
@@ -587,10 +1079,80 @@
       changeFont(-1);
       return;
     }
+    if (button.id === 'find-button') {
+      openSearch();
+      return;
+    }
+    if (button.id === 'file-button') {
+      fileInput.click();
+      return;
+    }
+    if (button.id === 'notify-toggle') {
+      await togglePush();
+      return;
+    }
+    if (button.id === 'share-button') {
+      await openShareModal();
+      return;
+    }
+    if (button.id === 'link-button') {
+      await openLinkModal();
+      return;
+    }
     if (button.id === 'logout') {
       await logout();
     }
   });
+
+  searchInput.addEventListener('input', () => runSearch(false));
+  searchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      runSearch(event.shiftKey);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeSearch();
+    }
+  });
+  document.getElementById('search-prev').addEventListener('click', () => runSearch(true));
+  document.getElementById('search-next').addEventListener('click', () => runSearch(false));
+  document.getElementById('search-close').addEventListener('click', closeSearch);
+
+  scrollBottomEl.addEventListener('click', () => {
+    const tab = activeTab();
+    if (!tab) return;
+    tab.term.scrollToBottom();
+    updateScrollButton();
+  });
+
+  fileInput.addEventListener('change', () => {
+    uploadFiles(fileInput.files);
+    fileInput.value = '';
+  });
+
+  document.addEventListener('paste', (event) => {
+    const files = event.clipboardData && event.clipboardData.files;
+    if (!files || !files.length) return;
+    event.preventDefault();
+    uploadFiles(files);
+  });
+
+  modalEl.addEventListener('click', (event) => {
+    if (event.target === modalEl) hideModal();
+  });
+  document.getElementById('modal-close').addEventListener('click', hideModal);
+
+  window.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      openSearch();
+      return;
+    }
+    if (event.key === 'Escape' && !modalEl.hidden) {
+      event.preventDefault();
+      hideModal();
+    }
+  }, true);
 
   window.addEventListener('resize', scheduleFit);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleFit);
@@ -600,6 +1162,7 @@
     if (document.visibilityState !== 'visible') return;
     const tab = activeTab();
     if (tab && !tab.socket) connect(tab);
+    syncNotifications(true);
   });
 
   window.addEventListener('online', () => {
