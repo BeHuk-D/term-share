@@ -32,16 +32,19 @@ var upgrader = websocket.Upgrader{
 }
 
 type wsClient struct {
-	conn *websocket.Conn
-	done chan struct{}
-	once sync.Once
-	sess *session
+	conn     *websocket.Conn
+	done     chan struct{}
+	once     sync.Once
+	sess     *session
+	readOnly bool
+	share    string
 
 	mu       sync.Mutex
 	pending  []byte
 	interval time.Duration
 	flushCh  chan struct{}
 	netCh    chan struct{}
+	notifyCh chan []byte
 }
 
 type clientMsg struct {
@@ -52,14 +55,17 @@ type clientMsg struct {
 	Interval int    `json:"interval"`
 }
 
-func newWSClient(conn *websocket.Conn, sess *session) *wsClient {
+func newWSClient(conn *websocket.Conn, sess *session, ident authSession) *wsClient {
 	return &wsClient{
 		conn:     conn,
 		done:     make(chan struct{}),
 		sess:     sess,
+		readOnly: ident.readOnly,
+		share:    ident.share,
 		interval: defaultInterval,
 		flushCh:  make(chan struct{}, 1),
 		netCh:    make(chan struct{}, 1),
+		notifyCh: make(chan []byte, 8),
 	}
 }
 
@@ -90,6 +96,13 @@ func (c *wsClient) appendOutput(p []byte) bool {
 
 func (c *wsClient) requestFlush() {
 	wake(c.flushCh)
+}
+
+func (c *wsClient) notify(payload []byte) {
+	select {
+	case c.notifyCh <- payload:
+	default:
+	}
 }
 
 func (c *wsClient) flush() error {
@@ -133,11 +146,18 @@ func (c *wsClient) kill() {
 }
 
 func serveWS(w http.ResponseWriter, r *http.Request, a *auth, m *manager) {
-	if !a.authenticated(r) {
+	ident, ok := a.lookup(r)
+	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	sess := m.get(r.URL.Query().Get("session"))
+	sessionID := r.URL.Query().Get("session")
+	if ident.readOnly && ident.sessionID != sessionID {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	m.refresh()
+	sess := m.get(sessionID)
 	if sess == nil {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
@@ -146,8 +166,11 @@ func serveWS(w http.ResponseWriter, r *http.Request, a *auth, m *manager) {
 	if err != nil {
 		return
 	}
-	client := newWSClient(conn, sess)
+	client := newWSClient(conn, sess, ident)
 	cols, rows := querySize(r)
+	if ident.readOnly {
+		cols, rows = 0, 0
+	}
 	sess.attach(client, cols, rows)
 	go client.writePump()
 	client.readPump()
@@ -177,9 +200,13 @@ func (c *wsClient) readPump() {
 		}
 		switch msg.Type {
 		case "input":
-			c.sess.input(msg.Data)
+			if !c.readOnly {
+				c.sess.input(msg.Data)
+			}
 		case "resize":
-			c.sess.resize(msg.Cols, msg.Rows)
+			if !c.readOnly {
+				c.sess.resize(msg.Cols, msg.Rows)
+			}
 		case "net":
 			c.setInterval(time.Duration(msg.Interval) * time.Millisecond)
 		}
@@ -207,6 +234,11 @@ func (c *wsClient) writePump() {
 			}
 		case <-c.netCh:
 			ticker.Reset(c.intervalNow())
+		case payload := <-c.notifyCh:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := c.conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+				return
+			}
 		case <-ping.C:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {

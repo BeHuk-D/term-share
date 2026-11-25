@@ -8,7 +8,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,6 +24,7 @@ type config struct {
 	addr  string
 	shell string
 	token string
+	tmux  bool
 }
 
 func main() {
@@ -29,6 +32,7 @@ func main() {
 	flag.StringVar(&cfg.addr, "addr", "127.0.0.1:7681", "listen address")
 	flag.StringVar(&cfg.shell, "shell", loginShell(), "shell command to run")
 	flag.StringVar(&cfg.token, "token", "", "access token (default: $TERM_SHARE_TOKEN or generated)")
+	flag.BoolVar(&cfg.tmux, "tmux", true, "run shells inside tmux so sessions survive restarts")
 	flag.Parse()
 
 	token, tokenPath, generated, err := resolveToken(cfg.token)
@@ -45,15 +49,38 @@ func main() {
 		log.Printf("access token file: %s", tokenPath)
 	}
 
-	sessions := newManager(cfg.shell)
+	tmuxPath := ""
+	if cfg.tmux {
+		if path, err := exec.LookPath("tmux"); err == nil {
+			tmuxPath = path
+			log.Printf("tmux: %s", path)
+		} else {
+			log.Printf("tmux not found; sessions will not survive restarts")
+		}
+	}
+
+	sessions := newManager(cfg.shell, tmuxPath)
 	defer sessions.closeAll()
 	log.Printf("shell: %s", cfg.shell)
 
 	a := newAuth(token)
 
+	var uploads *uploadHandler
+	var push *pushService
+	if dir, err := configDir(); err == nil {
+		if uploads, err = newUploadHandler(filepath.Join(dir, "uploads")); err != nil {
+			log.Printf("uploads disabled: %v", err)
+		}
+		if push, err = newPushService(dir); err != nil {
+			log.Printf("web push disabled: %v", err)
+		}
+	} else {
+		log.Printf("config dir unavailable: %v", err)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           securityHeaders(newHandler(a, sessions)),
+		Handler:           securityHeaders(newHandler(a, sessions, uploads, push)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -79,7 +106,7 @@ func main() {
 	}
 }
 
-func newHandler(a *auth, sessions *manager) http.Handler {
+func newHandler(a *auth, sessions *manager, uploads *uploadHandler, push *pushService) http.Handler {
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(err)
@@ -100,12 +127,47 @@ func newHandler(a *auth, sessions *manager) http.Handler {
 		}
 		servePage(w, r, sub, "login.html")
 	})
+	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Service-Worker-Allowed", "/")
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeFileFS(w, r, sub, "sw.js")
+	})
+	mux.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json")
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeFileFS(w, r, sub, "manifest.webmanifest")
+	})
 	mux.HandleFunc("GET /api/session", a.handleSessionCheck)
 	mux.HandleFunc("POST /api/login", a.handleLogin)
 	mux.HandleFunc("POST /api/logout", a.handleLogout)
-	mux.HandleFunc("GET /api/sessions", requireAuth(a, sessions.handleList))
-	mux.HandleFunc("POST /api/sessions", requireAuth(a, sessions.handleCreate))
-	mux.HandleFunc("DELETE /api/sessions/{id}", requireAuth(a, sessions.handleDelete))
+	mux.HandleFunc("GET /api/sessions", requireAuth(a, func(w http.ResponseWriter, r *http.Request) {
+		sessions.handleList(w, r, a)
+	}))
+	mux.HandleFunc("POST /api/sessions", requireOwner(a, func(w http.ResponseWriter, r *http.Request) {
+		sessions.handleCreate(w, r, a)
+	}))
+	mux.HandleFunc("DELETE /api/sessions/{id}", requireOwner(a, func(w http.ResponseWriter, r *http.Request) {
+		sessions.handleDelete(w, r, a)
+	}))
+	mux.HandleFunc("POST /api/sessions/{id}/share", requireOwner(a, func(w http.ResponseWriter, r *http.Request) {
+		handleShare(w, r, a, sessions)
+	}))
+	mux.HandleFunc("DELETE /api/sessions/{id}/share", requireOwner(a, func(w http.ResponseWriter, r *http.Request) {
+		handleUnshare(w, r, a, sessions)
+	}))
+	mux.HandleFunc("POST /api/upload", requireOwner(a, func(w http.ResponseWriter, r *http.Request) {
+		if uploads == nil {
+			http.Error(w, "uploads unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		uploads.handle(w, r)
+	}))
+	mux.HandleFunc("POST /api/link", requireOwner(a, a.handleLink))
+	mux.HandleFunc("GET /api/notifications", requireOwner(a, sessions.handleNotifications))
+	mux.HandleFunc("POST /api/notify", notifyHandler(a, sessions, push))
+	mux.HandleFunc("GET /api/push/key", requireOwner(a, push.handleKey))
+	mux.HandleFunc("POST /api/push/subscribe", requireOwner(a, push.handleSubscribe))
+	mux.HandleFunc("POST /api/push/unsubscribe", requireOwner(a, push.handleUnsubscribe))
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
 		serveWS(w, r, a, sessions)
 	})

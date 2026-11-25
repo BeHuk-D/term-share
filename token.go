@@ -9,6 +9,14 @@ import (
 	"strings"
 )
 
+func configDir() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "term-share"), nil
+}
+
 func resolveToken(explicit string) (token string, path string, generated bool, err error) {
 	if explicit == "" {
 		explicit = os.Getenv("TERM_SHARE_TOKEN")
@@ -17,11 +25,11 @@ func resolveToken(explicit string) (token string, path string, generated bool, e
 		return explicit, "", false, nil
 	}
 
-	dir, err := os.UserConfigDir()
+	dir, err := configDir()
 	if err != nil {
 		return "", "", false, err
 	}
-	path = filepath.Join(dir, "term-share", "token")
+	path = filepath.Join(dir, "token")
 	data, err := os.ReadFile(path)
 	if err == nil {
 		token = strings.TrimSpace(string(data))
