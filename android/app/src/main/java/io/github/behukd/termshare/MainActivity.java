@@ -1,17 +1,24 @@
 package io.github.behukd.termshare;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslError;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -20,6 +27,7 @@ import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
 import android.webkit.SslErrorHandler;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -48,6 +56,9 @@ public class MainActivity extends Activity {
     private static final String KEY_TOKEN = "token";
     private static final String KEY_KEEP_ON = "keep_screen_on";
     private static final String BRIDGE = "TermShareAndroid";
+    private static final String CHANNEL_ID = "term-share";
+    private static final int REQ_FILE = 1001;
+    private static final int REQ_NOTIFY = 1002;
 
     private SharedPreferences prefs;
     private WebView web;
@@ -58,6 +69,7 @@ public class MainActivity extends Activity {
     private EditText urlInput;
     private EditText tokenInput;
     private TextView errorText;
+    private ValueCallback<Uri[]> fileCallback;
 
     private String baseUrl = "";
     private boolean pageError;
@@ -78,6 +90,7 @@ public class MainActivity extends Activity {
         errorText = findViewById(R.id.error_text);
 
         configureWebView();
+        createNotificationChannel();
         bindSetup();
         bindError();
 
@@ -313,6 +326,64 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) return;
+        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Terminal events", NotificationManager.IMPORTANCE_HIGH);
+        channel.setDescription("Command completion and permission requests");
+        manager.createNotificationChannel(channel);
+    }
+
+    private boolean canNotify() {
+        return Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void postNotification(String title, String body) {
+        if (!canNotify()) return;
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        String text = body == null ? "" : body;
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pending = PendingIntent.getActivity(this, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification notification = new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title == null || title.isEmpty() ? "term-share" : title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .build();
+        manager.notify((int) (System.currentTimeMillis() & 0x7fffffff), notification);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE) {
+            ValueCallback<Uri[]> callback = fileCallback;
+            fileCallback = null;
+            if (callback == null) return;
+            Uri[] result = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    ClipData clip = data.getClipData();
+                    result = new Uri[clip.getItemCount()];
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        result[i] = clip.getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    result = new Uri[]{data.getData()};
+                }
+            }
+            callback.onReceiveValue(result);
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
     private void showError(String message) {
         progress.setVisibility(View.GONE);
         errorText.setText(message);
@@ -468,6 +539,27 @@ public class MainActivity extends Activity {
                     .show();
             return true;
         }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            Intent intent;
+            try {
+                intent = params.createIntent();
+            } catch (Exception err) {
+                intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+            }
+            try {
+                startActivityForResult(intent, REQ_FILE);
+            } catch (Exception err) {
+                fileCallback = null;
+                return false;
+            }
+            return true;
+        }
     }
 
     private class Bridge {
@@ -487,6 +579,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void forgetToken() {
             prefs.edit().remove(KEY_TOKEN).apply();
+        }
+
+        @JavascriptInterface
+        public void notify(String title, String body) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!canNotify() && Build.VERSION.SDK_INT >= 33) {
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+                    return;
+                }
+                postNotification(title, body);
+            });
         }
     }
 
