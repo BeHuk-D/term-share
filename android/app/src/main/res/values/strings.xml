@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">term-share</string>
+    <string name="setup_hint">Enter the server URL. The access token is optional: you can also sign in on the next screen. When the token is available, the app remembers it and signs in automatically.</string>
+    <string name="url_hint">https://example.trycloudflare.com</string>
+    <string name="token_hint">Access token</string>
+    <string name="paste">Paste</string>
+    <string name="connect">Connect</string>
+    <string name="retry">Retry</string>
+    <string name="settings">Settings</string>
+    <string name="save">Save</string>
+    <string name="reload">Reload</string>
+    <string name="keep_screen_on">Keep the screen on</string>
+    <string name="logout_clear">Log out and forget token</string>
+    <string name="settings_title">App settings</string>
+    <string name="error_bad_url">Enter a valid http(s) URL.</string>
+    <string name="error_invalid_token">The server rejected this token.</string>
+    <string name="error_rate_limited">Too many attempts. Wait a few minutes and try again.</string>
+    <string name="error_page">Cannot load the page: %1$s</string>
+    <string name="error_http">The server returned HTTP %1$d.</string>
+    <string name="error_tls">TLS certificate error.</string>
+</resources>

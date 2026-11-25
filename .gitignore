@@ -1,0 +1,12 @@
+/term-share
+*.test
+
+/dist/
+android/.gradle/
+android/local.properties
+android/.idea/
+android/**/build/
+*.iml
+*.jks
+*.keystore
+android/keystore/

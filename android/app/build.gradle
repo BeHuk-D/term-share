@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+}
+
+def releaseKeystore = System.getenv("TERM_SHARE_KEYSTORE")
+def versionCodeValue = (System.getenv("TERM_SHARE_VERSION_CODE") ?: "1").toInteger()
+def versionNameValue = System.getenv("TERM_SHARE_VERSION_NAME") ?: "1.0.0"
+
+android {
+    namespace 'io.github.behukd.termshare'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.behukd.termshare"
+        minSdk 26
+        targetSdk 34
+        versionCode versionCodeValue
+        versionName versionNameValue
+    }
+
+    signingConfigs {
+        release {
+            if (releaseKeystore) {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv("TERM_SHARE_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("TERM_SHARE_KEY_ALIAS")
+                keyPassword System.getenv("TERM_SHARE_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig releaseKeystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#11111b">
+  <title>term-share &mdash; sign in</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <h1>term-share</h1>
+    <p class="hint">Enter the access token from the machine running term-share.</p>
+    <form id="login-form" autocomplete="off">
+      <input id="token" name="token" type="password" placeholder="access token" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <button type="submit">Unlock</button>
+      <p id="error" class="error" role="alert"></p>
+    </form>
+  </main>
+  <script src="/static/login.js"></script>
+</body>
+</html>
