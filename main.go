@@ -25,6 +25,8 @@ type config struct {
 	shell string
 	token string
 	tmux  bool
+	menu  bool
+	serve bool
 }
 
 func main() {
@@ -33,8 +35,21 @@ func main() {
 	flag.StringVar(&cfg.shell, "shell", loginShell(), "shell command to run")
 	flag.StringVar(&cfg.token, "token", "", "access token (default: $TERM_SHARE_TOKEN or generated)")
 	flag.BoolVar(&cfg.tmux, "tmux", true, "run shells inside tmux so sessions survive restarts")
+	flag.BoolVar(&cfg.menu, "menu", false, "show the interactive menu")
+	flag.BoolVar(&cfg.serve, "serve", false, "run the server")
 	flag.Parse()
 
+	if cfg.menu || (!cfg.serve && flag.NFlag() == 0 && flag.NArg() == 0 && isTerminal(os.Stdin) && isTerminal(os.Stdout)) {
+		if err := runMenu(cfg); err != nil {
+			log.Fatalf("menu: %v", err)
+		}
+		return
+	}
+
+	runServer(cfg)
+}
+
+func runServer(cfg config) {
 	token, tokenPath, generated, err := resolveToken(cfg.token)
 	if err != nil {
 		log.Fatalf("token: %v", err)
@@ -196,6 +211,11 @@ func securityHeaders(next http.Handler) http.Handler {
 		header.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 func loginShell() string {
