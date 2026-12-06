@@ -40,7 +40,7 @@ jobs:
               -o "dist/term-share-linux-$arch" .
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: term-share-binaries
           path: dist/*
@@ -96,7 +96,7 @@ jobs:
           mkdir -p ../dist
           cp app/build/outputs/apk/release/app-release.apk ../dist/term-share-android.apk
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: term-share-android
           path: dist/term-share-android.apk
