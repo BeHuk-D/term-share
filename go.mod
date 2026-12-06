@@ -1,4 +1,4 @@
-module term-share
+module github.com/BeHuk-D/term-share
 
 go 1.22.0
 

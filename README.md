@@ -287,6 +287,9 @@ PTY. Управление — JSON: `{"type":"input","data":"<base64>"}`,
 
 Ссылка вместе с токеном даёт полный доступ к shell — не пересылайте их.
 
+Сообщить об уязвимости можно приватно через GitHub; порядок описан в
+[SECURITY.md](SECURITY.md).
+
 ## Сборка из исходников
 
 Сервер (Go 1.22+):
@@ -336,3 +339,8 @@ debug-ключом.
 `lib/addon-fit.js`, `lib/addon-search.js` и `lib/qrcode.js` из npm-пакетов
 (`npm pack @xterm/xterm @xterm/addon-fit @xterm/addon-search qrcode-generator`)
 и положите в `static/vendor/` вместе с лицензиями.
+
+## Лицензия
+
+Код term-share распространяется по лицензии MIT; см. [LICENSE](LICENSE).
+Сторонние компоненты из раздела выше остаются под своими лицензиями.

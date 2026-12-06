@@ -10,3 +10,8 @@ android/**/build/
 *.jks
 *.keystore
 android/keystore/
+
+.env
+.env.*
+*.log
+.DS_Store
