@@ -1,13 +1,19 @@
-# term-share
+<p align="center">
+  <img src="./icon.png" alt="Описание" width="256">
+</p>
+
+<h1 align="center">term-share</h1>
 
 Терминал в браузере. Полноценный shell на телефоне, планшете или любом другом
 устройстве: настоящий PTY и поток байтов по WebSocket, а не видео. Сервер —
 один Go-бинарник со встроенным веб-интерфейсом; для телефона есть нативное
 Android-приложение.
 
-[![CI](https://github.com/BeHuk-D/term-share/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BeHuk-D/term-share/actions/workflows/ci.yml)
-[Releases](https://github.com/BeHuk-D/term-share/releases) ·
-[Issues](https://github.com/BeHuk-D/term-share/issues)
+<p align="center">
+  <a href="https://github.com/BeHuk-D/term-share/actions"><img alt="CI" src="https://shieldcn.dev/github/BeHuk-D/term-share/ci.svg?logo=github" /></a>
+  <a href="https://github.com/BeHuk-D/term-share"><img alt="stars" src="https://shieldcn.dev/github/BeHuk-D/term-share/stars.svg" /></a>
+  <a href="https://github.com/BeHuk-D/term-share/releases"><img alt="release" src="https://shieldcn.dev/github/BeHuk-D/term-share/release.svg" /></a>
+</p>
 
 ## Возможности
 
